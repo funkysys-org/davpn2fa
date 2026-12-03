@@ -292,5 +292,103 @@ try:
 except ValueError as e:
     check("profile builder refuses YOUR_SERVER_IP fallback", True, f"({e})")
 
+
+
+# ── 10. list-users --json (davpn2fa-fleet consumes this surface) ─────────────
+print("[10] list-users --json for API consumers")
+import json as _json
+import subprocess as _sp
+import tempfile as _tempfile
+
+with _tempfile.TemporaryDirectory() as td:
+    # replicate the container-exact layout: pki index + one TOTP user
+    pki = os.path.join(td, "pki")
+    os.makedirs(pki)
+    idx = os.path.join(pki, "index.txt")
+    with open(idx, "w") as fh:
+        fh.write("V\t260101000000Z\t\t5B8A9C2E\t/CN=alice\tunknown\n")
+    users_dir = os.path.join(td, "users", "alice")
+    os.makedirs(users_dir)
+    with open(os.path.join(users_dir, ".google_authenticator"), "w") as fh:
+        fh.write("SECRETSEED2345\n")
+
+    # the script hardcodes /etc/openvpn/data — run it with the layout
+    # bind-replicated through a PATH-stubbed wrapper that rewrites DATA_DIR
+    wrapper = os.path.join(td, "list-users")
+    with open(wrapper, "w") as fh:
+        fh.write(
+            "#!/bin/sh\n"
+            f"sed 's|/etc/openvpn/data|{td}|g' "
+            f"'{REPO}/scripts/list-users.sh' > {td}/lu.sh\n"
+            f"bash {td}/lu.sh \"$@\"\n"
+        )
+    os.chmod(wrapper, 0o755)
+
+    r = _sp.run(["bash", wrapper, "--json"], capture_output=True, text=True)
+    try:
+        rows = _json.loads(r.stdout)
+    except _json.JSONDecodeError:
+        check("list-users --json emits valid JSON", False, r.stdout[:120])
+    else:
+        check("list-users --json parses as array", isinstance(rows, list),
+              f"{len(rows)} rows")
+        check("list-users --json carries the TOTP user",
+              bool(rows) and rows[0].get("username") == "alice"
+              and rows[0].get("totp") == "configured", rows)
+
+    # human table still works (no flag)
+    r2 = _sp.run(["bash", wrapper], capture_output=True, text=True)
+    check("list-users human table unchanged", "USERNAME" in r2.stdout and
+          "alice" in r2.stdout, r2.stdout[:80])
+
+
 print(f"\n==== RESULT: {PASS} passed, {FAIL} failed ====")
 sys.exit(1 if FAIL else 0)
+
+
+# ── 10. list-users --json (davpn2fa-fleet consumes this surface) ─────────────
+print("[10] list-users --json for API consumers")
+import json as _json
+import subprocess as _sp
+import tempfile as _tempfile
+
+with _tempfile.TemporaryDirectory() as td:
+    # replicate the container-exact layout: pki index + one TOTP user
+    pki = os.path.join(td, "pki")
+    os.makedirs(pki)
+    idx = os.path.join(pki, "index.txt")
+    with open(idx, "w") as fh:
+        fh.write("V\t260101000000Z\t\tunknown\t/CN=alice\n")
+    users_dir = os.path.join(td, "users", "alice")
+    os.makedirs(users_dir)
+    with open(os.path.join(users_dir, ".google_authenticator"), "w") as fh:
+        fh.write("SECRETSEED2345\n")
+
+    # the script hardcodes /etc/openvpn/data — run it with the layout
+    # bind-replicated through a PATH-stubbed wrapper that rewrites DATA_DIR
+    wrapper = os.path.join(td, "list-users")
+    with open(wrapper, "w") as fh:
+        fh.write(
+            "#!/bin/sh\n"
+            f"sed 's|/etc/openvpn/data|{td}|g' "
+            f"'{REPO}/scripts/list-users.sh' > {td}/lu.sh\n"
+            f"bash {td}/lu.sh \"$@\"\n"
+        )
+    os.chmod(wrapper, 0o755)
+
+    r = _sp.run(["bash", wrapper, "--json"], capture_output=True, text=True)
+    try:
+        rows = _json.loads(r.stdout)
+    except _json.JSONDecodeError:
+        check("list-users --json emits valid JSON", False, r.stdout[:120])
+    else:
+        check("list-users --json parses as array", isinstance(rows, list),
+              f"{len(rows)} rows")
+        check("list-users --json carries the TOTP user",
+              bool(rows) and rows[0].get("username") == "alice"
+              and rows[0].get("totp") == "configured", rows)
+
+    # human table still works (no flag)
+    r2 = _sp.run(["bash", wrapper], capture_output=True, text=True)
+    check("list-users human table unchanged", "USERNAME" in r2.stdout and
+          "alice" in r2.stdout, r2.stdout[:80])
