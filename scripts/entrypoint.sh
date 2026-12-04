@@ -6,6 +6,7 @@ SERVER_CONF="$DATA_DIR/server.conf"
 
 die()  { echo "[ERROR] $*" >&2; exit 1; }
 info() { echo "[INFO]  $*"; }
+warn() { echo "[WARN]  $*" >&2; }
 
 # Locate PAM plugin
 PLUGIN_PATH=$(cat /etc/openvpn/plugin-auth-pam.path 2>/dev/null || true)
@@ -94,12 +95,21 @@ fi
 
 mkdir -p "$DATA_DIR/users" "$DATA_DIR/clients"
 
-# iptables NAT
+# iptables NAT — idempotent and NEVER fatal. A missing MASQUERADE
+# degrades the tunnel (no internet through it) but openvpn itself can
+# still run; killing the whole service for a NAT hiccup is the wrong
+# blast radius (set -e used to die here on some hosts — live-reported
+# from fleet tenants with iptables-nft 1.8.9).
 IFACE=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | head -1)
 IFACE="${IFACE:-eth0}"
-info "Masquerading via $IFACE"
-iptables -t nat -C POSTROUTING -s "${OPENVPN_NETWORK:-10.8.0.0}/24" -o "$IFACE" -j MASQUERADE 2>/dev/null \
-    || iptables -t nat -A POSTROUTING -s "${OPENVPN_NETWORK:-10.8.0.0}/24" -o "$IFACE" -j MASQUERADE
+NET="${OPENVPN_NETWORK:-10.8.0.0}/24"
+if iptables -t nat -C POSTROUTING -s "$NET" -o "$IFACE" -j MASQUERADE 2>/dev/null; then
+    info "MASQUERADE already in place for $NET via $IFACE"
+else
+    ERR=$(iptables -t nat -A POSTROUTING -s "$NET" -o "$IFACE" -j MASQUERADE 2>&1) \
+        && info "MASQUERADE installed for $NET via $IFACE" \
+        || warn "MASQUERADE FAILED for $NET via $IFACE — VPN clients will reach the server only, not the internet. iptables said: $ERR"
+fi
 
 info "Starting OpenVPN..."
 exec openvpn --config "$SERVER_CONF"
