@@ -175,6 +175,7 @@
       <a href="#arch">architecture</a>
       <a href="#deploy">deploy</a>
       <a href="#hardening">hardening</a>
+      <a href="#fleet">the fleet</a>
     </nav>
   </div>
 </header>
@@ -411,6 +412,32 @@
       </div>
     </div>
   </section>
+
+  <!-- 06 THE FLEET -->
+  <section id="fleet" aria-labelledby="fleet-h">
+    <div class="wrap">
+      <div class="sec-h"><span class="plate-label">06</span><h2 id="fleet-h">One host, many doors — the fleet</h2></div>
+      <p class="sec-sub">davpn2fa-fleet is the sibling control plane: <b>N</b> davpn2fa stacks on one
+      server, each on its own ports of the same IP, driven by one API and a zero-dependency console.</p>
+      <div class="stamps">
+        <div class="stamp"><h3><span class="tick">✓</span> N STACKS, ONE HOST</h3><p>Create, start, stop, update and remove whole davpn2fa compose stacks from one REST API. Per-stack VPN port, subnet, and an optional per-stack admin UI — include it or leave it out at create time.</p></div>
+        <div class="stamp"><h3><span class="tick">✓</span> USERS, CENTRALIZED</h3><p>Add, list and revoke users; fetch TOTP QRs and <code class="k">.ovpn</code> profiles for any stack — without opening each stack's admin UI.</p></div>
+        <div class="stamp"><h3><span class="tick">✓</span> VALIDATED AT THE EDGE</h3><p>Passthrough env is a whitelist (static routes as CIDR, DNS, proto, key size); fleet-managed keys are refused; failures are loud and name the step.</p></div>
+        <div class="stamp"><h3><span class="tick">✓</span> RUN IT EITHER WAY</h3><p>Docker compose or a systemd unit on the host. The control plane orchestrates; the appliance images come from GHCR and stacks update with one button.</p></div>
+      </div>
+      <div class="term">
+        <div class="term-bar"><span class="term-title">create-a-vpn-only-tenant.sh</span><button class="copy" type="button" data-copy="curl -X POST http://127.0.0.1:8400/stacks -H &quot;Authorization: Bearer ***&quot; -H &quot;Content-Type: application/json&quot; -d '{&quot;name&quot;:&quot;alfa&quot;,&quot;webapp&quot;:false}'">COPY</button></div>
+        <div class="term-body"><span class="p">$ </span>curl -X POST http://127.0.0.1:8400/stacks \
+    -H "Authorization: Bearer ***" -H "Content-Type: application/json" \
+    -d '{"name":"alfa","webapp":false}'</div>
+      </div>
+      <p class="dnote">A VPN-only tenant: the openvpn data plane without the admin UI — its users are managed entirely through the fleet. Drop <code class="k">"webapp":false</code> and the per-stack admin UI is included.</p>
+      <div class="cli-box">
+        <span class="t">THE SIBLING REPO</span>
+        <a href="https://github.com/funkysys-org/davpn2fa-fleet">github.com/funkysys-org/davpn2fa-fleet</a> — same org, same discipline, its own README.
+      </div>
+    </div>
+  </section>
 </main>
 
 <footer>
@@ -422,7 +449,7 @@
     </div>
     <div>
       <div class="foot-note">self-hosted · open source · your keys, your disk</div>
-      <div class="foot-badges"><a href="https://github.com/funkysys-org/davpn2fa">OPEN SOURCE</a><a href="https://github.com/funkysys-org?tab=packages">IMAGES ON GHCR</a><span>AMD64 + ARM64</span></div>
+      <div class="foot-badges"><a href="https://github.com/funkysys-org/davpn2fa">OPEN SOURCE</a><a href="https://github.com/funkysys-org/davpn2fa-fleet">THE FLEET</a><a href="https://github.com/funkysys-org?tab=packages">IMAGES ON GHCR</a><span>AMD64 + ARM64</span></div>
     </div>
   </div>
 </footer>
