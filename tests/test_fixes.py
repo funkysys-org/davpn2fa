@@ -305,8 +305,12 @@ with _tempfile.TemporaryDirectory() as td:
     pki = os.path.join(td, "pki")
     os.makedirs(pki)
     idx = os.path.join(pki, "index.txt")
+    # REAL easy-rsa order: status, expiry, revocation(empty), serial,
+    # FILENAME("unknown"), subject — the server cert line MUST be
+    # filtered out (live fleet regression: every row showed "unknown")
     with open(idx, "w") as fh:
-        fh.write("V\t260101000000Z\t\t5B8A9C2E\t/CN=alice\tunknown\n")
+        fh.write("V\t280308120000Z\t\t5B8A9C2E\tunknown\t/CN=server\n")
+        fh.write("V\t260101000000Z\t\t5B8A9C2F\tunknown\t/CN=alice\n")
     users_dir = os.path.join(td, "users", "alice")
     os.makedirs(users_dir)
     with open(os.path.join(users_dir, ".google_authenticator"), "w") as fh:
@@ -333,8 +337,12 @@ with _tempfile.TemporaryDirectory() as td:
         check("list-users --json parses as array", isinstance(rows, list),
               f"{len(rows)} rows")
         check("list-users --json carries the TOTP user",
-              bool(rows) and rows[0].get("username") == "alice"
-              and rows[0].get("totp") == "configured", rows)
+              bool(rows) and any(r.get("username") == "alice"
+                                 and r.get("totp") == "configured"
+                                 for r in rows), rows)
+        check("list-users --json filters the server cert",
+              all(r.get("username") not in ("server", "unknown", "")
+                  for r in rows), rows)
 
     # human table still works (no flag)
     r2 = _sp.run(["bash", wrapper], capture_output=True, text=True)

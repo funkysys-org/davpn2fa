@@ -25,8 +25,11 @@ if (( ! JSON )); then
 fi
 
 ROWS=()
-# easy-rsa index: $1=status  $2=expiry  $3=revocation(often empty)
-#                 $4=serial  $5=subject(/CN=…)  $6=filename
+# easy-rsa index — REAL column order (openssl index.txt):
+#   $1=status  $2=expiry  $3=revocation(often empty)  $4=serial
+#   $5=filename (easy-rsa writes "unknown")  $6=subject(/CN=…)
+# The first live fleet test exposed it: every row rendered USERNAME
+# "unknown" — that was the filename column, not the subject.
 while read -r status expiry cn; do
     [[ "$status" =~ ^[VRE]$ ]] || continue
     [[ -z "$cn" ]] && continue
@@ -43,7 +46,7 @@ while read -r status expiry cn; do
     else
         printf "  %-20s %-10s %-12s %-20s\n" "$cn" "$cert_status" "$totp_status" "$expiry_fmt"
     fi
-done < <(awk -F'\t' '{ cn = $5; sub(/^.*CN=/, "", cn); sub(/\/.*/, "", cn); print $1, $2, cn }' "$INDEX")
+done < <(awk -F'\t' '{ cn = $6; sub(/^.*CN=/, "", cn); sub(/\/.*/, "", cn); print $1, $2, cn }' "$INDEX")
 
 if (( JSON )); then
     printf "[%s]\n" "$(IFS=,; echo "${ROWS[*]:-}")"
