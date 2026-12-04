@@ -27,6 +27,18 @@ done
 [[ -f "$PKI_DIR/ca.crt" ]] || die "PKI not initialised. Run: init-pki"
 [[ -f "$PKI_DIR/issued/$USERNAME.crt" ]] && die "User '$USERNAME' already exists"
 
+# Detect the server IP FIRST — before any artifact is created. The
+# live fleet run exposed the old order: ipify dying AFTER cert+TOTP
+# left a half-created user (QR working, profile missing) that add-user
+# then refused to redo with "already exists".
+if [[ -z "$SERVER_IP" ]]; then
+    info "OPENVPN_SERVER_IP not set — auto-detecting public IP via api.ipify.org (outbound query)"
+    SERVER_IP=$(curl -sf --max-time 5 https://api.ipify.org 2>/dev/null || echo "")
+    if [[ -z "$SERVER_IP" ]]; then
+        die "Could not detect server IP. Set OPENVPN_SERVER_IP and retry."
+    fi
+fi
+
 USER_DIR="$DATA_DIR/users/$USERNAME"
 # PAM invariant (scripts/vpn-pam-helper.sh, has-secret mode): the user dir
 # exists ONLY for TOTP users. Do NOT create it for --no-totp (cert-only)
@@ -57,16 +69,8 @@ else
     TOTP_SECRET=""
 fi
 
-# Detect server IP
-if [[ -z "$SERVER_IP" ]]; then
-    info "OPENVPN_SERVER_IP not set — auto-detecting public IP via api.ipify.org (outbound query)"
-    SERVER_IP=$(curl -sf --max-time 5 https://api.ipify.org 2>/dev/null || echo "")
-    if [[ -z "$SERVER_IP" ]]; then
-        die "Could not detect server IP. Set OPENVPN_SERVER_IP and retry."
-    fi
-fi
-
 # Build .ovpn
+mkdir -p "$DATA_DIR/clients"
 CLIENT_CONF="$DATA_DIR/clients/$USERNAME.ovpn"
 CA_CERT=$(cat "$PKI_DIR/ca.crt")
 CLIENT_CERT=$(openssl x509 -in "$PKI_DIR/issued/$USERNAME.crt" 2>/dev/null)
