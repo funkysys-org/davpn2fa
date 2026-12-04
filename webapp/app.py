@@ -12,6 +12,7 @@ from flask import (
     render_template,
     request,
     send_file,
+    send_from_directory,
     session,
     url_for,
 )
@@ -183,6 +184,17 @@ def require_auth(f):
 
 
 # ─── Auth ──────────────────────────────────────────────────────────────────────
+
+
+@app.route("/favicon.svg")
+@app.route("/favicon.ico")
+def favicon():
+    """The vpn mark — same one the fleet console and the project page
+    carry; open on purpose, an icon is not data."""
+    return send_from_directory(
+        os.path.join(app.root_path, "static"), "logo.svg",
+        mimetype="image/svg+xml",
+    )
 
 
 @app.route("/")

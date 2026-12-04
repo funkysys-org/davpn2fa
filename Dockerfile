@@ -2,6 +2,11 @@ FROM debian:bookworm-slim
 
 LABEL maintainer="openvpn-2fa"
 LABEL description="OpenVPN with client certificate + Google Authenticator 2FA"
+LABEL org.opencontainers.image.title="davpn2fa"
+LABEL org.opencontainers.image.description="Self-hosted OpenVPN appliance with enforced TOTP 2FA — VPN data plane (openvpn container)"
+LABEL org.opencontainers.image.source="https://github.com/funkysys-org/davpn2fa"
+LABEL org.opencontainers.image.url="https://funkysys-org.github.io/davpn2fa/"
+LABEL org.opencontainers.image.licenses="MIT"
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
     openvpn \
