@@ -3,6 +3,13 @@ set -euo pipefail
 
 DATA_DIR="/etc/openvpn/data"
 SERVER_CONF="$DATA_DIR/server.conf"
+# OPENVPN_NETWORK is the BARE network address; consumers that need the
+# mask append it (the iptables block adds /24). Live fleet lesson: a
+# value that already carries the mask (someone writing 10.8.0.0/24)
+# built '10.8.0.0/24/24' — an invalid spec that BOTH iptables backends
+# refuse ('host/network not found'). Sanitize once, here, always.
+VPN_NET="${OPENVPN_NETWORK:-10.8.0.0}"
+[[ "$VPN_NET" == */* ]] && VPN_NET="${VPN_NET%%/*}"
 
 die()  { echo "[ERROR] $*" >&2; exit 1; }
 info() { echo "[INFO]  $*"; }
@@ -28,7 +35,7 @@ if [[ ! -f "$SERVER_CONF" ]]; then
     cp /usr/local/share/openvpn/server.conf.tpl "$SERVER_CONF"
     sed -i "s|OPENVPN_PORT|${OPENVPN_PORT:-1194}|g"           "$SERVER_CONF"
     sed -i "s|OPENVPN_PROTO|${OPENVPN_PROTO:-udp}|g"         "$SERVER_CONF"
-    sed -i "s|OPENVPN_NETWORK|${OPENVPN_NETWORK:-10.8.0.0}|g" "$SERVER_CONF"
+    sed -i "s|OPENVPN_NETWORK|${VPN_NET}|g" "$SERVER_CONF"
     sed -i "s|OPENVPN_NETMASK|${OPENVPN_NETMASK:-255.255.255.0}|g" "$SERVER_CONF"
     sed -i "s|OPENVPN_DNS1|${OPENVPN_DNS1:-1.1.1.1}|g"       "$SERVER_CONF"
     sed -i "s|OPENVPN_DNS2|${OPENVPN_DNS2:-8.8.8.8}|g"       "$SERVER_CONF"
@@ -103,7 +110,7 @@ mkdir -p "$DATA_DIR/users" "$DATA_DIR/clients"
 # honestly which one won.
 IFACE=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | head -1)
 IFACE="${IFACE:-eth0}"
-NET="${OPENVPN_NETWORK:-10.8.0.0}/24"
+NET="${VPN_NET}/24"
 
 MASQ_BIN=""
 for BIN in iptables iptables-legacy; do
