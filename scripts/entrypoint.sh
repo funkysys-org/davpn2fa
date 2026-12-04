@@ -40,59 +40,60 @@ if [[ ! -f "$SERVER_CONF" ]]; then
     sed -i "s|OPENVPN_DNS1|${OPENVPN_DNS1:-1.1.1.1}|g"       "$SERVER_CONF"
     sed -i "s|OPENVPN_DNS2|${OPENVPN_DNS2:-8.8.8.8}|g"       "$SERVER_CONF"
     sed -i "s|OPENVPN_PAM_PLUGIN|$PLUGIN_PATH|g"              "$SERVER_CONF"
-
-    # Handle static routes if provided
-    if [[ -n "${OPENVPN_STATIC_ROUTES:-}" ]]; then
-        info "Configuring static routes (split-tunnel mode)..."
-        ROUTES_CONF=$(mktemp)
-
-        # Convert CIDR notation to OpenVPN route format and build sed commands
-        IFS=',' read -ra ROUTE_LIST <<< "$OPENVPN_STATIC_ROUTES"
-        for route in "${ROUTE_LIST[@]}"; do
-            route=$(echo "$route" | xargs)  # trim whitespace
-            if [[ -z "$route" ]]; then continue; fi
-
-            # Convert CIDR to netmask using native bash (works with common masks)
-            if [[ "$route" =~ ^([0-9.]+)/([0-9]+)$ ]]; then
-                network="${BASH_REMATCH[1]}"
-                cidr="${BASH_REMATCH[2]}"
-
-                # Convert CIDR to netmask (limited to common values)
-                case "$cidr" in
-                    8)  netmask="255.0.0.0" ;;
-                    16) netmask="255.255.0.0" ;;
-                    24) netmask="255.255.255.0" ;;
-                    25) netmask="255.255.255.128" ;;
-                    26) netmask="255.255.255.192" ;;
-                    27) netmask="255.255.255.224" ;;
-                    28) netmask="255.255.255.240" ;;
-                    29) netmask="255.255.255.248" ;;
-                    30) netmask="255.255.255.252" ;;
-                    31) netmask="255.255.255.254" ;;
-                    32) netmask="255.255.255.255" ;;
-                    *)  info "Skipping route $route: unsupported CIDR /$cidr"; continue ;;
-                esac
-
-                echo "push \"route $network $netmask\"" >> "$ROUTES_CONF"
-                info "Added route: $network $netmask"
-            else
-                info "Skipping invalid CIDR: $route"
-            fi
-        done
-
-        # Insert routes before redirect-gateway line
-        if [[ -s "$ROUTES_CONF" ]]; then
-            sed -i "/^push \"redirect-gateway/r $ROUTES_CONF" "$SERVER_CONF"
-            # Split-tunnel: with explicit routes pushed, clients should NOT
-            # send all traffic through the VPN. Remove redirect-gateway so
-            # only the listed networks use the tunnel; everything else
-            # follows the client's own default gateway.
-            sed -i '/^push "redirect-gateway/d' "$SERVER_CONF"
-            info "Split-tunnel active: redirect-gateway removed — only listed routes use the VPN."
-        fi
-        rm -f "$ROUTES_CONF"
-    fi
 fi
+
+# ── Routing mode — rebuilt EVERY boot from the CURRENT env ──────────
+# server.conf PERSISTS on the volume, so the old code applied the
+# static-routes mode only on the first boot: a stack created full-tunnel
+# kept redirect-gateway forever (adding routes later changed nothing),
+# and one created split-tunnel could never return to full-tunnel —
+# live-reported as an inverted full/split behaviour across stacks.
+# Idempotent: strip every routing push, then re-push per the env.
+sed -i '/^push "redirect-gateway/d; /^push "route /d' "$SERVER_CONF"
+
+ROUTES_CONF=$(mktemp)
+if [[ -n "${OPENVPN_STATIC_ROUTES:-}" ]]; then
+    # Convert CIDR notation to OpenVPN route format (common masks)
+    IFS=',' read -ra ROUTE_LIST <<< "$OPENVPN_STATIC_ROUTES"
+    for route in "${ROUTE_LIST[@]}"; do
+        route=$(echo "$route" | xargs)  # trim whitespace
+        if [[ -z "$route" ]]; then continue; fi
+        if [[ "$route" =~ ^([0-9.]+)/([0-9]+)$ ]]; then
+            network="${BASH_REMATCH[1]}"
+            cidr="${BASH_REMATCH[2]}"
+            case "$cidr" in
+                8)  netmask="255.0.0.0" ;;
+                16) netmask="255.255.0.0" ;;
+                24) netmask="255.255.255.0" ;;
+                25) netmask="255.255.255.128" ;;
+                26) netmask="255.255.255.192" ;;
+                27) netmask="255.255.255.224" ;;
+                28) netmask="255.255.255.240" ;;
+                29) netmask="255.255.255.248" ;;
+                30) netmask="255.255.255.252" ;;
+                31) netmask="255.255.255.254" ;;
+                32) netmask="255.255.255.255" ;;
+                *)  info "Skipping route $route: unsupported CIDR /$cidr"; continue ;;
+            esac
+            echo "push \"route $network $netmask\"" >> "$ROUTES_CONF"
+            info "Route: $network $netmask"
+        else
+            info "Skipping invalid CIDR: $route"
+        fi
+    done
+
+    if [[ -s "$ROUTES_CONF" ]]; then
+        cat "$ROUTES_CONF" >> "$SERVER_CONF"
+        info "Split-tunnel active: $(grep -c '^push "route' "$SERVER_CONF") route(s) pushed — redirect-gateway off."
+    else
+        echo 'push "redirect-gateway def1 bypass-dhcp"' >> "$SERVER_CONF"
+        warn "No valid route in OPENVPN_STATIC_ROUTES — falling back to full-tunnel."
+    fi
+else
+    echo 'push "redirect-gateway def1 bypass-dhcp"' >> "$SERVER_CONF"
+    info "Full-tunnel active: redirect-gateway pushed."
+fi
+rm -f "$ROUTES_CONF"
 
 # Ensure CRL exists
 if [[ ! -f "$DATA_DIR/pki/crl.pem" ]]; then
