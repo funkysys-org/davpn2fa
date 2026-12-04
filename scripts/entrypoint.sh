@@ -95,21 +95,29 @@ fi
 
 mkdir -p "$DATA_DIR/users" "$DATA_DIR/clients"
 
-# iptables NAT — idempotent and NEVER fatal. A missing MASQUERADE
-# degrades the tunnel (no internet through it) but openvpn itself can
-# still run; killing the whole service for a NAT hiccup is the wrong
-# blast radius (set -e used to die here on some hosts — live-reported
-# from fleet tenants with iptables-nft 1.8.9).
+# iptables NAT — idempotent, NEVER fatal, and backend-agnostic: some
+# hosts ship kernels without nft_chain_nat (or run a legacy-only
+# firewall) — live-reported from fleet tenants with iptables-nft 1.8.9
+# ("host/network ... not found" on a valid CIDR = the nft backend
+# failing, not the CIDR). Try nft first, fall back to legacy, report
+# honestly which one won.
 IFACE=$(ip route get 1.1.1.1 2>/dev/null | awk '{for(i=1;i<=NF;i++) if($i=="dev") print $(i+1)}' | head -1)
 IFACE="${IFACE:-eth0}"
 NET="${OPENVPN_NETWORK:-10.8.0.0}/24"
-if iptables -t nat -C POSTROUTING -s "$NET" -o "$IFACE" -j MASQUERADE 2>/dev/null; then
-    info "MASQUERADE already in place for $NET via $IFACE"
-else
-    ERR=$(iptables -t nat -A POSTROUTING -s "$NET" -o "$IFACE" -j MASQUERADE 2>&1) \
-        && info "MASQUERADE installed for $NET via $IFACE" \
-        || warn "MASQUERADE FAILED for $NET via $IFACE — VPN clients will reach the server only, not the internet. iptables said: $ERR"
-fi
+
+MASQ_BIN=""
+for BIN in iptables iptables-legacy; do
+    command -v "$BIN" >/dev/null 2>&1 || continue
+    if "$BIN" -t nat -C POSTROUTING -s "$NET" -o "$IFACE" -j MASQUERADE 2>/dev/null; then
+        info "MASQUERADE already in place for $NET via $IFACE ($BIN)"
+        MASQ_BIN="$BIN"; break
+    fi
+    OUT=$("$BIN" -t nat -A POSTROUTING -s "$NET" -o "$IFACE" -j MASQUERADE 2>&1) \
+        && { info "MASQUERADE installed for $NET via $IFACE ($BIN)"; MASQ_BIN="$BIN"; break; } \
+        || warn "$BIN could not install MASQUERADE: $OUT"
+done
+[[ -z "$MASQ_BIN" ]] && warn \
+    "MASQUERADE FAILED for $NET via $IFACE — VPN clients will reach the server only, not the internet (no working iptables backend in this container)."
 
 info "Starting OpenVPN..."
 exec openvpn --config "$SERVER_CONF"
