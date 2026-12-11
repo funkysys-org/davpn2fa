@@ -15,6 +15,14 @@
 
 {% block content %}
 
+<div class="mb-4 text-sm text-slate-600">
+  VPN users: <strong>{{ quota.used }}</strong>
+  {%- if quota.limit %} / <strong>{{ quota.limit }}</strong> non-revoked{% else %} (unlimited){% endif %}.
+  {% if quota.limit and quota.remaining == 0 %}
+    <span class="text-red-600 font-medium">Limit reached.</span>
+  {% endif %}
+</div>
+
 {% if not initialized %}
   <div class="bg-amber-50 border border-amber-200 rounded-xl p-6 mb-6">
     <div class="flex items-start gap-4">

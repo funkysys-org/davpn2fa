@@ -16,6 +16,15 @@
     <div class="px-8 py-6 border-b border-slate-100">
       <h2 class="text-slate-900 font-semibold">New VPN User</h2>
       <p class="text-slate-500 text-sm mt-1">Creates a client certificate and optional Google Authenticator 2FA.</p>
+      <p class="text-slate-500 text-xs mt-2">
+        Quota: <strong>{{ quota.used }}</strong>
+        {%- if quota.limit %} / <strong>{{ quota.limit }}</strong> non-revoked{% else %} (unlimited){% endif %}.
+      </p>
+      {% if quota.limit and quota.remaining == 0 %}
+        <p class="text-red-600 text-xs mt-2 font-medium">
+          Limit reached — revoke a user or raise MAX_VPN_USERS before adding another.
+        </p>
+      {% endif %}
     </div>
 
     <form method="POST" action="{{ url_for('add_user_route') }}" class="px-8 py-6 space-y-5">

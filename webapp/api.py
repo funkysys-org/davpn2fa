@@ -6,6 +6,7 @@ from functools import wraps
 from flask import Blueprint, current_app, g, jsonify, request
 
 from lib.vpn import (
+    UserLimitError,
     add_user,
     get_client_profile,
     get_connected_clients,
@@ -15,6 +16,7 @@ from lib.vpn import (
     list_users,
     pki_initialized,
     revoke_user,
+    user_quota,
 )
 
 api = Blueprint("api", __name__, url_prefix="/api/v1")
@@ -174,6 +176,7 @@ def status():
                 "expired": sum(1 for u in users if u["cert_status"] == "expired"),
                 "connected": len(connected),
             },
+            "quota": user_quota(),
             "connected_clients": connected,
         }
     )
@@ -337,6 +340,8 @@ def api_add_user():
             }
         ), 201
     except FileExistsError as e:
+        return _api_error(str(e), 409)
+    except UserLimitError as e:
         return _api_error(str(e), 409)
     except subprocess.CalledProcessError as e:
         stderr = e.stderr.decode() if isinstance(e.stderr, bytes) else str(e.stderr)

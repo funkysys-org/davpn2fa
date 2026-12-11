@@ -123,6 +123,8 @@ OPENVPN_STATIC_ROUTES   (empty)             Comma-separated CIDR networks for
 EASYRSA_KEY_SIZE        4096                RSA key size for PKI
 EASYRSA_CA_EXPIRE       3650                CA certificate lifetime (days)
 EASYRSA_CERT_EXPIRE     825                 User certificate lifetime (days)
+MAX_VPN_USERS           0                   Max non-revoked VPN users
+                                            (valid + expired); 0 = unlimited
 WEBAPP_PORT             8080                Host port for the web UI
                                             (bound to 127.0.0.1)
 ADMIN_EMAIL             admin               Login id / label for the admin

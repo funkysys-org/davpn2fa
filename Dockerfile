@@ -20,6 +20,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     libpam-runtime \
     procps \
     curl \
+    util-linux \
     && rm -rf /var/lib/apt/lists/*
 
 # Locate PAM plugin at build time

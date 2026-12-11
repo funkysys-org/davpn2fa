@@ -1,6 +1,6 @@
 name: Build & publish images to GHCR
 
-# davpn2fa CI: quality gate (29-check suite) then multi-arch build of
+# davpn2fa CI: quality gate (42-check suite) then multi-arch build of
 # both images, published to the GitHub Container Registry.
 #   openvpn server  -> ghcr.io/funkysys-org/davpn2fa
 #   admin webapp    -> ghcr.io/funkysys-org/davpn2fa-webapp
@@ -26,7 +26,7 @@ env:
 
 jobs:
   test:
-    name: Quality gate — 29-check suite
+    name: Quality gate — 42-check suite
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -231,7 +231,7 @@
           <tr><td>Admin UI</td><td>http://127.0.0.1:8080 — create/revoke users, TOTP QR, .ovpn downloads, split-tunnel routes</td></tr>
           <tr><td>Auth</td><td>local: admin scrypt password + constant-time API bearer token</td></tr>
           <tr><td>Audit</td><td>local SQLite log</td></tr>
-          <tr><td>Images</td><td>amd64 + arm64 on GHCR, CI quality gate: 29 checks</td></tr>
+          <tr><td>Images</td><td>amd64 + arm64 on GHCR, CI quality gate: 42 checks</td></tr>
           <tr><td>Cloud</td><td>none</td></tr>
         </tbody>
       </table>
@@ -402,7 +402,7 @@
         <div class="stamp"><h3><span class="tick">✓</span> LOCAL AUTH</h3><p>Admin password hashed with scrypt; the API uses a bearer token compared in constant time. No external identity provider.</p></div>
         <div class="stamp"><h3><span class="tick">✓</span> NO CLOUD</h3><p>Nothing phones home, no accounts anywhere. If it stops working, the reason is on your machine, not someone else's status page.</p></div>
         <div class="stamp"><h3><span class="tick">✓</span> LOCAL AUDIT</h3><p>Every admin action lands in a local SQLite log — on your disk, readable with sqlite3, gone when you say so.</p></div>
-        <div class="stamp"><h3><span class="tick">✓</span> SHIPPED CHECKED</h3><p>CI runs a 29-check quality gate before publishing multi-arch images (amd64 + arm64) to GHCR.</p></div>
+        <div class="stamp"><h3><span class="tick">✓</span> SHIPPED CHECKED</h3><p>CI runs a 42-check quality gate before publishing multi-arch images (amd64 + arm64) to GHCR.</p></div>
       </div>
       <div class="history">
         <span class="t">FROM THE AUDIT LOG</span>

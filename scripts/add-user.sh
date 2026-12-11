@@ -3,12 +3,15 @@
 # Usage: docker exec -it openvpn add-user <username> [--server-ip <IP>] [--no-totp]
 set -euo pipefail
 
-DATA_DIR="/etc/openvpn/data"
+DATA_DIR="${OPENVPN_DATA_DIR:-/etc/openvpn/data}"
 PKI_DIR="$DATA_DIR/pki"
+MAX_USERS="${MAX_VPN_USERS:-0}"
 
 die()  { echo "[ERROR] $*" >&2; exit 1; }
 info() { echo "[INFO]  $*"; }
 ok()   { echo "[OK]    $*"; }
+
+[[ "$MAX_USERS" =~ ^[0-9]+$ ]] || die "MAX_VPN_USERS must be a non-negative integer"
 
 USERNAME="${1:-}"
 SERVER_IP="${OPENVPN_SERVER_IP:-}"
@@ -26,6 +29,32 @@ done
 [[ "$USERNAME" =~ ^[a-zA-Z0-9_-]+$ ]] || die "Username: letters, digits, _ and - only"
 [[ -f "$PKI_DIR/ca.crt" ]] || die "PKI not initialised. Run: init-pki"
 [[ -f "$PKI_DIR/issued/$USERNAME.crt" ]] && die "User '$USERNAME' already exists"
+
+# Serialize the quota check + creation with the webapp (same lock file
+# on the shared data volume). The lock is held until the script exits.
+command -v flock >/dev/null 2>&1 || die "flock is required for user creation"
+exec 9>"$DATA_DIR/.user-create.lock"
+chmod 600 "$DATA_DIR/.user-create.lock" 2>/dev/null || true
+flock -x 9
+
+if (( MAX_USERS > 0 )); then
+    if [[ -f "$PKI_DIR/index.txt" ]]; then
+        used=$(awk -F'\t' '
+            ($1 == "V" || $1 == "E") {
+                cn = $6
+                sub(/^.*CN=/, "", cn)
+                sub(/\/.*/, "", cn)
+                if (cn !~ /^(OpenVPN-CA|server|Easy-RSA CA)$/) count++
+            }
+            END { print count + 0 }
+        ' "$PKI_DIR/index.txt")
+    else
+        used=0
+    fi
+    if (( used >= MAX_USERS )); then
+        die "VPN user limit reached ($used/$MAX_USERS). Revoke a user or raise MAX_VPN_USERS."
+    fi
+fi
 
 # Detect the server IP FIRST — before any artifact is created. The
 # live fleet run exposed the old order: ipify dying AFTER cert+TOTP

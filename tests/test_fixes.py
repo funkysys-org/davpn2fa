@@ -115,6 +115,7 @@ def try_boot(env, expect_boot, name):
         "FLASK_SECRET_KEY": "", "AUTH_DISABLED": "0",
         "ADMIN_EMAIL": "admin", "ADMIN_PASSWORD_HASH": "",
         "API_TOKEN": "", "OPENVPN_DATA_DIR": tempfile.mkdtemp(prefix="davpn2fa-boot-"),
+        "MAX_VPN_USERS": "0",
     })
     e.update(env)
     code = (
@@ -143,6 +144,9 @@ b_ok = try_boot({"AUTH_DISABLED": "0", "ADMIN_PASSWORD_HASH": HASH,
 try_boot({"AUTH_DISABLED": "1", "ADMIN_PASSWORD_HASH": "", "API_TOKEN": "",
           "FLASK_SECRET_KEY": ""},
          True, "auth OFF (trusted net) + no key    -> boots w/ ephemeral key")
+try_boot({"AUTH_DISABLED": "0", "ADMIN_PASSWORD_HASH": HASH, "API_TOKEN": TOKEN,
+          "FLASK_SECRET_KEY": STRONG, "MAX_VPN_USERS": "not-a-number"},
+         False, "invalid MAX_VPN_USERS            -> refuses to boot")
 
 # ── 3/4. Login + API with local auth (in-process test client) ────────────────
 print("[3] Login flow and API bearer-token auth")
@@ -241,6 +245,137 @@ if b_ok:
     dir_absent = not os.path.exists(f"{data}/users/cliuser")
     check("add-user.sh --no-totp leaves NO user dir (PAM invariant)",
           dir_absent, f"(exit={r.returncode}, dir_absent={dir_absent})")
+
+    # ── 4c. Official branding on the login page ──────────────────────────
+    print("[4c] Login branding uses the official davpn2fa mark")
+    brand_client = appmod.app.test_client()
+    brand_body = brand_client.get("/login").get_data(as_text=True)
+    check(
+        "login renders the official logo image",
+        '<img src="/static/logo.svg"' in brand_body
+        and 'alt="davpn2fa"' in brand_body,
+    )
+    check(
+        "login is branded davpn2fa, not the generic OpenVPN Manager",
+        "davpn2fa" in brand_body and "OpenVPN Manager" not in brand_body,
+    )
+
+    # ── 4d. VPN user quota (valid + expired count, revoked is free) ──────
+    print("[4d] VPN user quota across webapp and API")
+    import importlib
+    from unittest.mock import patch
+
+    vpn = importlib.import_module("lib.vpn")
+    quota_dir = tempfile.mkdtemp(prefix="davpn2fa-quota-")
+    quota_pki = os.path.join(quota_dir, "pki")
+    os.makedirs(os.path.join(quota_pki, "issued"), exist_ok=True)
+    os.makedirs(os.path.join(quota_pki, "private"), exist_ok=True)
+    open(f"{quota_pki}/ca.crt", "w").write("ca")
+    open(f"{quota_pki}/ta.key", "w").write("ta")
+    with open(f"{quota_pki}/index.txt", "w") as fh:
+        for status, cn in (
+            ("V", "alice"),
+            ("E", "bob"),
+            ("R", "carol"),
+            ("V", "server"),
+            ("V", "OpenVPN-CA"),
+        ):
+            fh.write(f"{status}\t260101000000Z\t\t01\tunknown\t/CN={cn}\n")
+
+    old_data, old_pki = vpn.DATA_DIR, vpn.PKI_DIR
+    vpn.DATA_DIR, vpn.PKI_DIR = quota_dir, quota_pki
+    calls = []
+
+    def fake_run(*args, **kwargs):
+        calls.append(args)
+        class Result:
+            returncode = 0
+            stdout = b""
+            stderr = b""
+        return Result()
+
+    def quota_add(username="newuser"):
+        with patch.object(vpn.subprocess, "run", side_effect=fake_run), \
+             patch.object(vpn, "_build_client_profile", lambda *a, **k: None), \
+             patch.object(vpn, "get_totp_uri", lambda *a, **k: None):
+            return vpn.add_user(username, "1.2.3.4", require_totp=False)
+
+    try:
+        os.environ["MAX_VPN_USERS"] = "2"
+        try:
+            quota_add()
+            blocked = False
+        except Exception as exc:
+            blocked = exc.__class__.__name__ == "UserLimitError"
+        check("valid + expired users count toward the limit", blocked)
+
+        os.environ["MAX_VPN_USERS"] = "3"
+        try:
+            quota_add()
+            allowed = True
+        except Exception:
+            allowed = False
+        check("revoked users do not count toward the limit", allowed)
+
+        os.environ["MAX_VPN_USERS"] = "0"
+        try:
+            quota_add()
+            unlimited = True
+        except Exception:
+            unlimited = False
+        check("MAX_VPN_USERS=0 keeps the appliance unlimited", unlimited)
+
+        quota = getattr(vpn, "user_quota", lambda: {})()
+        check(
+            "quota snapshot reports used and limit",
+            quota.get("used") == 2 and quota.get("limit") == 0,
+            f"(quota={quota})",
+        )
+
+        api_module = importlib.import_module("api")
+        limit_exc = getattr(vpn, "UserLimitError", None)
+        api_client = appmod.app.test_client()
+        if limit_exc is None:
+            check("API maps quota exhaustion to 409", False,
+                  "(UserLimitError missing)")
+        else:
+            with patch.object(api_module, "pki_initialized", lambda: True), \
+                 patch.object(api_module, "add_user",
+                              side_effect=limit_exc("user limit reached")):
+                r = api_client.post(
+                    "/api/v1/users",
+                    json={"username": "newuser"},
+                    headers={"Authorization": f"Bearer {TOKEN}"},
+                )
+            check("API maps quota exhaustion to 409", r.status_code == 409,
+                  f"(status={r.status_code})")
+    finally:
+        vpn.DATA_DIR, vpn.PKI_DIR = old_data, old_pki
+        os.environ.pop("MAX_VPN_USERS", None)
+
+    # CLI path must enforce the same limit before creating artifacts.
+    cli_data = "/etc/openvpn/data"
+    shutil.rmtree(cli_data, ignore_errors=True)
+    os.makedirs(f"{cli_data}/pki/issued", exist_ok=True)
+    open(f"{cli_data}/pki/ca.crt", "w").write("ca")
+    with open(f"{cli_data}/pki/index.txt", "w") as fh:
+        fh.write("V\t260101000000Z\t\t01\tunknown\t/CN=alice\n")
+        fh.write("E\t260101000000Z\t\t02\tunknown\t/CN=bob\n")
+    cli_env = os.environ.copy()
+    cli_env["MAX_VPN_USERS"] = "2"
+    cli_env["OPENVPN_DATA_DIR"] = cli_data
+    r = subprocess.run(
+        ["bash", f"{REPO}/scripts/add-user.sh", "cliuser", "--no-totp",
+         "--server-ip", "1.2.3.4"],
+        env=cli_env, capture_output=True, text=True, timeout=60,
+    )
+    cli_output = (r.stdout + r.stderr).lower()
+    check(
+        "add-user.sh refuses to exceed the user limit",
+        r.returncode != 0 and "limit" in cli_output,
+        f"(exit={r.returncode}, output={cli_output[-120:]})",
+    )
+    shutil.rmtree(cli_data, ignore_errors=True)
 
     # unauthenticated UI access redirected to login
     anon = appmod.app.test_client()

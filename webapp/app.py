@@ -20,6 +20,7 @@ from flask import (
 import hmac
 
 from lib.vpn import (
+    UserLimitError,
     add_user,
     get_client_profile,
     get_connected_clients,
@@ -27,8 +28,10 @@ from lib.vpn import (
     get_totp_uri,
     get_user_cert_info,
     list_users,
+    max_users,
     pki_initialized,
     revoke_user,
+    user_quota,
 )
 from lib import audit
 
@@ -84,6 +87,11 @@ if not AUTH_DISABLED:
             "value. FIX: single-quote the value in .env — "
             "ADMIN_PASSWORD_HASH='scrypt:32768:8:1$...$...'"
         )
+
+try:
+    max_users()
+except ValueError as exc:
+    raise RuntimeError(str(exc)) from exc
 
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "")
 _WEAK_SECRET = (
@@ -278,6 +286,7 @@ def dashboard():
         connected=connected,
         recent_actions=recent_actions,
         initialized=initialized,
+        quota=user_quota(),
     )
 
 
@@ -301,6 +310,7 @@ def users():
         search=search,
         status_filter=status_filter,
         initialized=initialized,
+        quota=user_quota(),
     )
 
 
@@ -308,6 +318,7 @@ def users():
 @require_auth
 def add_user_route():
     default_ip = os.environ.get("OPENVPN_SERVER_IP", "")
+    quota = user_quota()
 
     if request.method == "POST":
         username = request.form.get("username", "").strip()
@@ -319,7 +330,11 @@ def add_user_route():
                 "Username must be 1–64 characters using only letters, digits, _ and -.",
                 "error",
             )
-            return render_template("add_user.html", default_server_ip=default_ip)
+            return render_template(
+                "add_user.html",
+                default_server_ip=default_ip,
+                quota=quota,
+            )
 
         try:
             totp_uri = add_user(username, server_ip, require_totp=require_totp)
@@ -334,12 +349,18 @@ def add_user_route():
             )
         except FileExistsError as e:
             flash(str(e), "error")
+        except UserLimitError as e:
+            flash(str(e), "error")
         except subprocess.CalledProcessError as e:
             flash(f"PKI command failed: {e.stderr.decode() if e.stderr else e}", "error")
         except Exception as e:
             flash(f"Failed to create user: {e}", "error")
 
-    return render_template("add_user.html", default_server_ip=default_ip)
+    return render_template(
+        "add_user.html",
+        default_server_ip=default_ip,
+        quota=quota,
+    )
 
 
 @app.route("/users/<username>")

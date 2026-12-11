@@ -1,14 +1,61 @@
 import base64
+import fcntl
 import io
 import os
 import re
 import shutil
 import subprocess
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 
 DATA_DIR = os.environ.get("OPENVPN_DATA_DIR", "/etc/openvpn/data")
 PKI_DIR = f"{DATA_DIR}/pki"
+
+
+class UserLimitError(RuntimeError):
+    """Raised when the configured non-revoked user quota is exhausted."""
+
+
+def max_users():
+    raw = os.environ.get("MAX_VPN_USERS", "0").strip() or "0"
+    if not raw.isdigit():
+        raise ValueError("MAX_VPN_USERS must be a non-negative integer")
+    return int(raw)
+
+
+def non_revoked_user_count():
+    return sum(
+        1 for user in list_users()
+        if user["cert_status"] in ("valid", "expired")
+    )
+
+
+def user_quota():
+    limit = max_users()
+    used = non_revoked_user_count()
+    return {
+        "limit": limit,
+        "used": used,
+        "remaining": None if limit == 0 else max(0, limit - used),
+    }
+
+
+@contextmanager
+def _user_creation_lock():
+    """Serialize user creation across webapp workers and the CLI script."""
+    os.makedirs(DATA_DIR, exist_ok=True)
+    lock_path = os.path.join(DATA_DIR, ".user-create.lock")
+    with open(lock_path, "a+") as handle:
+        try:
+            os.chmod(lock_path, 0o600)
+        except OSError:
+            pass
+        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
 
 
 def pki_initialized():
@@ -64,10 +111,24 @@ def list_users():
 
 
 def add_user(username, server_ip=None, require_totp=True):
+    with _user_creation_lock():
+        return _add_user_locked(username, server_ip, require_totp)
+
+
+def _add_user_locked(username, server_ip=None, require_totp=True):
     if os.path.exists(f"{PKI_DIR}/issued/{username}.crt"):
         raise FileExistsError(
             f"User '{username}' already exists. Revoke the existing certificate first."
         )
+
+    limit = max_users()
+    if limit:
+        used = non_revoked_user_count()
+        if used >= limit:
+            raise UserLimitError(
+                f"VPN user limit reached ({used}/{limit}). "
+                "Revoke a user or raise MAX_VPN_USERS."
+            )
 
     # The user dir is created ONLY when TOTP is enabled. The PAM helper
     # (scripts/vpn-pam-helper.sh, has-secret mode) uses this invariant:
