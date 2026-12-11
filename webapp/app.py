@@ -318,6 +318,7 @@ def users():
 @require_auth
 def add_user_route():
     default_ip = os.environ.get("OPENVPN_SERVER_IP", "")
+    default_port = os.environ.get("OPENVPN_PORT", "1194")
     quota = user_quota()
 
     if request.method == "POST":
@@ -333,6 +334,7 @@ def add_user_route():
             return render_template(
                 "add_user.html",
                 default_server_ip=default_ip,
+                default_port=default_port,
                 quota=quota,
             )
 
@@ -359,6 +361,7 @@ def add_user_route():
     return render_template(
         "add_user.html",
         default_server_ip=default_ip,
+        default_port=default_port,
         quota=quota,
     )
 

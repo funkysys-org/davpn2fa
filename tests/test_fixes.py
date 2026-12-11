@@ -485,6 +485,129 @@ with _tempfile.TemporaryDirectory() as td:
           "alice" in r2.stdout, r2.stdout[:80])
 
 
+# ── 11. Add-user endpoint sourcing: hidden input + gate before artifacts ────
+print("[11] Add-user endpoint: env-sourced, hidden, gated before artifacts")
+
+# The webapp's own .ovpn profile builder reads the endpoint from env when
+# the caller passes none; the form's visible "Server IP / Hostname" field
+# is redundant (and per-user editable). Design (maintainer-confirmed):
+# hidden input valorized from env + read-only endpoint info + a refusal
+# gate that fires BEFORE any cert/TOTP artifact is created.
+
+# 11a. Early gate: no endpoint anywhere -> refuse BEFORE any artifact
+from unittest.mock import patch
+
+
+class _StubResult:
+    returncode = 0
+    stdout = b""
+    stderr = b""
+
+
+gate_dir = tempfile.mkdtemp(prefix="davpn2fa-gate-")
+os.environ["OPENVPN_DATA_DIR"] = gate_dir
+os.environ.pop("OPENVPN_SERVER_IP", None)
+for m in [k for k in sys.modules if k.startswith("lib")]:
+    del sys.modules[m]
+import lib.vpn as vpn_gate  # fresh import bound to gate_dir
+
+os.makedirs(f"{gate_dir}/pki/issued", exist_ok=True)
+
+gate_calls = []
+
+
+def gate_run(*args, **kwargs):
+    # Faithful stub: google-authenticator's real side effect is writing
+    # the file passed via --secret=... — the code chmods it right after.
+    gate_calls.append(args)
+    argv = args[0] if args and isinstance(args[0], (list, tuple)) else []
+    for element in (argv or []):
+        if isinstance(element, str) and element.startswith("--secret="):
+            with open(element[len("--secret="):], "w") as fh:
+                fh.write("STUBSECRET234567\n")
+    return _StubResult()
+
+
+with patch.object(vpn_gate.subprocess, "run", side_effect=gate_run), \
+     patch.object(vpn_gate, "_build_client_profile",
+                  side_effect=lambda *a, **k: gate_calls.append(("profile",) + a)), \
+     patch.object(vpn_gate, "get_totp_uri", lambda *a, **k: None):
+    try:
+        vpn_gate.add_user("gateduser", None, require_totp=True)
+        refused = False
+    except ValueError:
+        refused = True
+check("no endpoint -> add_user refuses with ValueError", refused)
+check("no endpoint -> NOTHING ran before the refusal (gate before artifacts)",
+      len(gate_calls) == 0, f"(calls={len(gate_calls)})")
+check("no endpoint -> NO user dir was created",
+      not os.path.exists(f"{gate_dir}/users/gateduser"))
+
+# 11b. Env valorization: server_ip=None + env set -> the profile builder
+# receives the ENV endpoint (resolved before any artifact is created).
+os.environ["OPENVPN_SERVER_IP"] = "198.51.100.7"
+profile_ips = []
+with patch.object(vpn_gate.subprocess, "run", side_effect=gate_run), \
+     patch.object(vpn_gate, "_build_client_profile",
+                  side_effect=lambda u, ip=None: profile_ips.append(ip)), \
+     patch.object(vpn_gate, "get_totp_uri", lambda *a, **k: None):
+    vpn_gate.add_user("envuser", None, require_totp=False)
+check("server_ip=None + env set -> profile builder gets the env IP",
+      profile_ips == ["198.51.100.7"], f"(ips={profile_ips})")
+os.environ.pop("OPENVPN_SERVER_IP", None)
+
+# 11c. Form shape (static template surface)
+tpl = open(f"{REPO}/webapp/templates/add_user.html").read()
+check("template: hidden server_ip input valorized from env",
+      'type="hidden" id="server_ip"' in tpl
+      and 'value="{{ default_server_ip }}"' in tpl)
+check("template: NO visible/editable server endpoint field",
+      'type="text" id="server_ip"' not in tpl
+      and "Server IP / Hostname" not in tpl)
+check("template: read-only info line shows endpoint IP and port",
+      "{{ default_server_ip }}:{{ default_port }}" in tpl)
+
+# 11d. Functional probe: the RENDERED form carries the env endpoint
+# (production shape: webapp dir as cwd, real login, GET /users/add)
+probe_dir = tempfile.mkdtemp(prefix="davpn2fa-formprobe-")
+from werkzeug.security import generate_password_hash as _gph
+
+probe_env = dict(os.environ)
+probe_env.update({
+    "AUTH_DISABLED": "0",
+    "ADMIN_EMAIL": "admin@example.com",
+    "ADMIN_PASSWORD_HASH": _gph("form-probe-pass"),
+    "API_TOKEN": TOKEN,
+    "FLASK_SECRET_KEY": STRONG,
+    "OPENVPN_DATA_DIR": probe_dir,
+    "OPENVPN_SERVER_IP": "203.0.113.7",
+    "OPENVPN_PORT": "11942",
+    "MAX_VPN_USERS": "0",
+})
+probe_code = (
+    "import app\n"
+    "c = app.app.test_client()\n"
+    "c.post('/login', data={'email': 'admin@example.com',"
+    " 'password': 'form-probe-pass'})\n"
+    "b = c.get('/users/add').get_data(as_text=True)\n"
+    "print('HIDDEN_OK' if ('type=\"hidden\" id=\"server_ip\"' in b"
+    " and 'value=\"203.0.113.7\"' in b) else 'HIDDEN_BAD')\n"
+    "print('INFO_OK' if '203.0.113.7:11942' in b else 'INFO_BAD')\n"
+    "print('EDIT_OK' if ('type=\"text\" id=\"server_ip\"' not in b"
+    " and 'Server IP / Hostname' not in b) else 'EDIT_BAD')\n"
+)
+r = subprocess.run([sys.executable, "-c", probe_code],
+                   cwd=f"{REPO}/webapp", env=probe_env,
+                   capture_output=True, text=True, timeout=120)
+check("rendered form: hidden input carries the env endpoint",
+      "HIDDEN_OK" in r.stdout,
+      f"(exit={r.returncode}, probe={r.stdout.split()}, err={r.stderr[-120:]})")
+check("rendered form: read-only info shows the env IP:PORT",
+      "INFO_OK" in r.stdout)
+check("rendered form: NO editable endpoint field",
+      "EDIT_OK" in r.stdout)
+
+
 print(f"\n==== RESULT: {PASS} passed, {FAIL} failed ====")
 sys.exit(1 if FAIL else 0)
 

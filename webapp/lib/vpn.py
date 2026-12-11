@@ -130,6 +130,19 @@ def _add_user_locked(username, server_ip=None, require_totp=True):
                 "Revoke a user or raise MAX_VPN_USERS."
             )
 
+    # Endpoint gate BEFORE any artifact (same discipline as add-user.sh):
+    # refusing only at profile-build time would leave a half-created user
+    # (cert/TOTP on disk, no profile) that retries refuse to redo
+    # ("already exists"). The endpoint is deployment-wide env config
+    # (OPENVPN_SERVER_IP), not a per-user choice.
+    resolved_ip = (server_ip or os.environ.get("OPENVPN_SERVER_IP", "")).strip()
+    if not resolved_ip:
+        raise ValueError(
+            "No server IP available for the client profile. Set "
+            "OPENVPN_SERVER_IP in the webapp environment (or pass "
+            "server_ip explicitly via the API)."
+        )
+
     # The user dir is created ONLY when TOTP is enabled. The PAM helper
     # (scripts/vpn-pam-helper.sh, has-secret mode) uses this invariant:
     #   dir ABSENT                     -> cert-only user -> allow (TLS-only)
@@ -173,7 +186,7 @@ def _add_user_locked(username, server_ip=None, require_totp=True):
         )
         os.chmod(ga_file, 0o600)
 
-    _build_client_profile(username, server_ip)
+    _build_client_profile(username, resolved_ip)
     return get_totp_uri(username)
 
 
